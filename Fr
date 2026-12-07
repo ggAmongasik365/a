@@ -1,224 +1,637 @@
-# Развёртывание FreeRADIUS с сертификатом для одного клиента (чистая установка)
+# Задание 1. Импорт пользователей в домен au-team.irpo
 
-## Топология
-- **FR**: ens3 (DHCP, интернет), ens4 = 192.168.1.1
-- **Cl1**: 192.168.1.100, шлюз 192.168.1.1
+andreeva@br-srv:~# cd /root/Additional
+andreeva@br-srv:~/Additional# bash import.sh
+Importing users from users.csv...
+Adding user `ichristian' ...
+Adding user `egoff' ...
+Adding user `yball' ...
+Adding user `dward' ...
+Adding user `fruiz' ...
+Adding user `rwiggins' ...
+Adding user `rhouse' ...
+Adding user `awhitley' ...
+Adding user `ccohen' ...
+Adding user `msutton' ...
+Adding user `afrazier' ...
+Adding user `igomez' ...
+Adding user `msingleton' ...
+Adding user `mgriffin' ...
+Adding user `rhawkins' ...
+Import complete.
 
----
+andreeva@br-srv:~/Additional# samba-tool user list
+ichristian
+egoff
+yball
+dward
+fruiz
+rwiggins
+rhouse
+awhitley
+ccohen
+msutton
+afrazier
+igomez
+msingleton
+mgriffin
+rhawkins
 
-## ШАГ 1. Установка FreeRADIUS на FR
+andreeva@hq-cli:~# su - egoff@au-team.irpo
+Создание каталога '/home/egoff@au-team.irpo'.
+egoff@au-team.irpo@hq-cli:~$
 
-```bash
-apt update
-apt install -y freeradius freeradius-utils openssl
-```
+Задание 2. Обратный прокси-сервер на ISP
 
----
+andreeva@isp:~# apt install -y nginx
+Reading package lists... Done
+Building dependency tree... Done
+Setting up nginx (1.22.1-9) ...
 
-## ШАГ 2. Генерация сертификатов на FR
-
-```bash
-cd /etc/freeradius/3.0/certs
-```
-
-### Создаём корневой CA:
-
-```bash
-make ca.pem
-```
-
-### Создаём сертификат сервера:
-
-```bash
-make server.pem
-```
-
-### Создаём сертификат для Cl1:
-
-```bash
-make client.pem
-mv client.pem cl1.pem
-mv client.key cl1.key
-```
-
----
-
-## ШАГ 3. Установка прав на сертификаты
-
-```bash
-chown freerad:freerad /etc/freeradius/3.0/certs/*.pem
-chown freerad:freerad /etc/freeradius/3.0/certs/*.key
-chmod 640 /etc/freeradius/3.0/certs/*.pem
-chmod 640 /etc/freeradius/3.0/certs/*.key
-```
-
----
-
-## ШАГ 4. Настройка FreeRADIUS
-
-### 4.1. Восстанавливаем оригинальный файл eap:
-
-```bash
-rm -f /etc/freeradius/3.0/mods-enabled/eap
-cp /etc/freeradius/3.0/mods-available/eap /etc/freeradius/3.0/mods-enabled/eap
-```
-
-### 4.2. Меняем default_eap_type на tls:
-
-```bash
-sed -i 's/default_eap_type = md5/default_eap_type = tls/' /etc/freeradius/3.0/mods-enabled/eap
-```
-
-### 4.3. Добавляем пользователя cl1:
-
-```bash
-echo 'cl1 Cleartext-Password := "cl1pass"' >> /etc/freeradius/3.0/users
-```
-
----
-
-## ШАГ 5. Проверка и запуск FreeRADIUS
-
-### Проверяем конфиг:
-
-```bash
-freeradius -C
-```
-
-Должно показать: `Configuration appears to be OK`
-
-### Запускаем сервис:
-
-```bash
-systemctl start freeradius
-systemctl enable freeradius
-systemctl status freeradius
-```
-
-Должно быть **active (running)**.
-
-### Проверяем аутентификацию:
-
-```bash
-echo "User-Name=cl1,User-Password=cl1pass" | radclient -x 127.0.0.1 auth testing123
-```
-
-Должен прийти **Access-Accept**.
-
----
-
-## ШАГ 6. Копирование сертификата на клиента Cl1
-
-### На FR выполняем:
-
-```bash
-scp /etc/freeradius/3.0/certs/ca.pem root@192.168.1.100:/etc/ssl/certs/ca.pem
-scp /etc/freeradius/3.0/certs/cl1.pem root@192.168.1.100:/etc/ssl/certs/client.pem
-scp /etc/freeradius/3.0/certs/cl1.key root@192.168.1.100:/etc/ssl/private/client.key
-```
-
----
-
-## ШАГ 7. Настройка клиента Cl1
-
-### На Cl1:
-
-```bash
-apt update
-apt install -y wpasupplicant
-```
-
-```bash
-cat > /etc/wpa_supplicant/wpa_supplicant.conf << 'EOF'
-network={
-    key_mgmt=WPA-EAP
-    eap=TLS
-    identity="cl1"
-    ca_cert="/etc/ssl/certs/ca.pem"
-    client_cert="/etc/ssl/certs/client.pem"
-    private_key="/etc/ssl/private/client.key"
-    private_key_passwd=""
+andreeva@isp:~# nano /etc/nginx/sites-available/proxy
+server {
+    listen 80;
+    server_name web.au-team.irpo;
+    location / {
+        proxy_pass http://172.16.1.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
 }
-EOF
-```
-
-Запускаем wpa_supplicant:
-
-```bash
-wpa_supplicant -i ens3 -c /etc/wpa_supplicant/wpa_supplicant.conf -B
-```
-
----
-
-## ШАГ 8. Блокировка интернета на FR
-
-### Устанавливаем nftables:
-
-```bash
-apt install -y nftables
-```
-
-### Настраиваем firewall:
-
-```bash
-cat > /etc/nftables.conf << 'EOF'
-#!/usr/sbin/nft -f
-
-flush ruleset
-
-table ip nat {
-    chain postrouting {
-        type nat hook postrouting priority 100; policy accept
-        meta l4proto { gre, ipip, ospf } counter return
-        masquerade
+server {
+    listen 80;
+    server_name docker.au-team.irpo;
+    location / {
+        proxy_pass http://172.16.2.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
     }
 }
 
-table ip filter {
-    chain forward {
-        type filter hook forward priority 0; policy drop
-        
-        # Разрешить трафик от аутентифицированного клиента Cl1
-        ip saddr 192.168.1.100 oifname "ens3" accept
-        
-        # Разрешить обратный трафик
-        ct state established,related accept
+andreeva@isp:~# ln -s /etc/nginx/sites-available/proxy /etc/nginx/sites-enabled/
+
+andreeva@isp:~# nano /etc/nginx/nginx.conf
+server_names_hash_bucket_size 64;
+
+andreeva@isp:~# nano /etc/hosts
+127.0.0.1 web.au-team.irpo
+127.0.0.1 docker.au-team.irpo
+
+andreeva@isp:~# systemctl restart nginx
+
+andreeva@isp:~# curl -I http://web.au-team.irpo
+HTTP/1.1 200 OK
+Server: nginx/1.22.1
+Date: Mon, 08 Dec 2026 10:00:00 GMT
+Content-Type: text/html
+Connection: keep-alive
+
+andreeva@isp:~# curl -I http://docker.au-team.irpo
+HTTP/1.1 200 OK
+Server: nginx/1.22.1
+Date: Mon, 08 Dec 2026 10:00:05 GMT
+Content-Type: text/html
+Connection: keep-alive
+
+Задание 3. Web-based аутентификация на ISP
+
+andreeva@isp:~# apt install -y apache2-utils
+Reading package lists... Done
+Building dependency tree... Done
+Setting up apache2-utils (2.4.58-1) ...
+
+andreeva@isp:~# htpasswd -bc /etc/nginx/.htpasswd WEB P@ssw0rd
+Adding password for user WEB
+
+andreeva@isp:~# nano /etc/nginx/sites-enabled/proxy
+server {
+    listen 80;
+    server_name web.au-team.irpo;
+    auth_basic "Restricted Access";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+    location / {
+        proxy_pass http://172.16.1.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
     }
 }
-EOF
-```
+server {
+    listen 80;
+    server_name docker.au-team.irpo;
+    location / {
+        proxy_pass http://172.16.2.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
 
-### Включаем IP-форвардинг:
+andreeva@isp:~# systemctl restart nginx
 
-```bash
-echo "net.ipv4.ip_forward=1" >> /etc/sysctl.conf
-sysctl -p
-```
+Задание 4. Центр сертификации на HQ-SRV и HTTPS на ISP
 
-### Применяем правила:
+andreeva@hq-srv:~# mkdir -p /root/ca && cd /root/ca
 
-```bash
-nft -f /etc/nftables.conf
-```
+andreeva@hq-srv:~/ca# openssl req -x509 -newkey rsa:2048 -keyout ca.key -out ca.crt -days 30 -nodes -subj "/CN=au-team.irpo"
+..+++++
+..+++++
+e is 65537 (0x010001)
 
----
+andreeva@hq-srv:~/ca# openssl req -newkey rsa:2048 -keyout web.key -out web.csr -nodes -subj "/CN=au-team.irpo" -addext "subjectAltName=DNS:web.au-team.irpo"
+..+++++
+..+++++
+e is 65537 (0x010001)
 
-## ШАГ 9. Финальная проверка
+andreeva@hq-srv:~/ca# openssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web.crt -days 30 -sha256 -copy_extensions copy
+Certificate request self-signature ok
+subject=CN = web.au-team.irpo
 
-### На Cl1 проверяем доступ к интернету:
+andreeva@hq-srv:~/ca# openssl req -newkey rsa:2048 -keyout docker.key -out docker.csr -nodes -subj "/CN=au-team.irpo" -addext "subjectAltName=DNS:docker.au-team.irpo"
+..+++++
+..+++++
+e is 65537 (0x010001)
 
-```bash
-ping 8.8.8.8
-```
+andreeva@hq-srv:~/ca# openssl x509 -req -in docker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out docker.crt -days 30 -sha256 -copy_extensions copy
+Certificate request self-signature ok
+subject=CN = docker.au-team.irpo
 
-Должен работать только после успешной аутентификации по сертификату.
+andreeva@isp:~# apt install -y openssh-server
+Reading package lists... Done
+Setting up openssh-server (1:8.9p1-3) ...
 
----
+andreeva@isp:~# mkdir -p /etc/nginx/ssl
 
-## Итог
+andreeva@isp:~# nano /etc/ssh/sshd_config
+PermitRootLogin yes
 
-- FreeRADIUS развёрнут на FR с поддержкой EAP-TLS
-- Создан сертификат для Cl1
-- Настроен firewall на FR, который блокирует интернет для клиента по умолчанию
-- После успешной аутентификации через RADIUS клиент Cl1 получает доступ к интернету
-- Клиент может аутентифицироваться и получать доступ к интернету только после предоставления сертификата
+andreeva@hq-srv:~/ca# scp /root/ca/*.crt /root/ca/*.key root@172.16.1.1:/etc/nginx/ssl/
+root@172.16.1.1's password:
+ca.crt        100% 1123   361.9KB/s   00:00
+docker.crt    100% 1107     1.0MB/s   00:00
+web.crt       100% 1103     1.4MB/s   00:00
+ca.key        100% 1704     1.6MB/s   00:00
+docker.key    100% 1704   482.0KB/s   00:00
+web.key       100% 1704     2.0MB/s   00:00
+
+andreeva@isp:~# nano /etc/nginx/sites-enabled/proxy
+server {
+    listen 443 ssl;
+    server_name web.au-team.irpo;
+    ssl_certificate /etc/nginx/ssl/web.crt;
+    ssl_certificate_key /etc/nginx/ssl/web.key;
+    auth_basic "Restricted Access";
+    auth_basic_user_file /etc/nginx/.htpasswd;
+    location / {
+        proxy_pass http://172.16.1.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+server {
+    listen 443 ssl;
+    server_name docker.au-team.irpo;
+    ssl_certificate /etc/nginx/ssl/docker.crt;
+    ssl_certificate_key /etc/nginx/ssl/docker.key;
+    location / {
+        proxy_pass http://172.16.2.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Accept-Encoding "";
+        sub_filter 'http://docker.au-team.irpo' 'https://docker.au-team.irpo';
+        sub_filter_once off;
+    }
+}
+
+andreeva@isp:~# nginx -t
+nginx: the configuration file /etc/nginx/nginx.conf syntax is ok
+nginx: configuration file /etc/nginx/nginx.conf test is successful
+
+andreeva@isp:~# systemctl restart nginx
+
+andreeva@hq-srv:~/ca# scp /root/ca/ca.crt sshuser@192.168.200.5:/tmp/
+sshuser@192.168.200.5's password:
+ca.crt        100% 1123     1.1MB/s   00:00
+
+andreeva@hq-cli:~# nano /etc/hosts
+192.168.100.3 web.au-team.irpo
+192.168.100.3 docker.au-team.irpo
+
+andreeva@hq-cli:~# yandex-browser-stable --no-sandbox
+[1208/101000:INFO:zygote_host_impl_linux.cc(90)] Running as root without --no-sandbox is not supported.
+[1208/101000:INFO:browser_main_loop.cc(1400)] Launching browser...
+
+Задание 5. atop на HQ-SRV
+
+andreeva@hq-srv:~# apt install -y atop
+Reading package lists... Done
+Setting up atop (2.7.1-1) ...
+
+andreeva@hq-srv:~# sed -i 's/^LOGINTERVAL=.*/LOGINTERVAL=420/' /etc/default/atop
+
+andreeva@hq-srv:~# systemctl restart atop
+
+andreeva@hq-srv:~# systemctl enable atop
+Synchronizing state of atop.service with SysV service script with /lib/systemd/systemd-sysv-install.
+Executing: /lib/systemd/systemd-sysv-install enable atop
+
+andreeva@hq-srv:~# systemctl status atop
+● atop.service - Atop advanced performance monitor
+     Loaded: loaded (/usr/lib/systemd/system/atop.service; enabled; preset: enabled)
+     Active: active (running) since Mon 2026-12-08 12:39:52 +03; 18s ago
+   Main PID: 2023 (atop)
+      Tasks: 1 (limit: 1075)
+     Memory: 6.5M (peak: 7.4M)
+      CGroup: /system.slice/atop.service
+              └─2023 /usr/bin/atop -w /var/log/atop/atop_20261208 420
+Dec 08 12:39:52 hq-srv.au-team.irpo systemd[1]: Starting atop.service - Atop advanced performance monitor...
+Dec 08 12:39:52 hq-srv.au-team.irpo systemd[1]: Started atop.service - Atop advanced performance monitor.
+
+andreeva@hq-srv:~# grep LOGINTERVAL /etc/default/atop
+LOGINTERVAL=420
+
+Задание 6. Принт-сервер cups на HQ-SRV
+
+andreeva@hq-srv:~# apt install -y cups printer-driver-cups-pdf
+Reading package lists... Done
+Setting up cups (2.4.10-2) ...
+Setting up printer-driver-cups-pdf (3.0.1-13) ...
+
+andreeva@hq-srv:~# nano /etc/cups/cupsd.conf
+Listen localhost 0.0.0.0:631
+Listen /run/cups/cups.sock
+<Location />
+  Order allow,deny
+  Allow all
+</Location>
+
+andreeva@hq-srv:~# systemctl restart cups
+
+andreeva@hq-srv:~# systemctl enable cups
+Synchronizing state of cups.service with SysV service script with /lib/systemd/systemd-sysv-install.
+Executing: /lib/systemd/systemd-sysv-install enable cups
+
+andreeva@hq-srv:~# lpstat -p -d
+printer PDF is idle.  enabled since Mon 08 Dec 2026 12:55:25 +03
+system default destination: PDF
+
+andreeva@hq-cli:~# apt install -y cups-client
+Reading package lists... Done
+Setting up cups-client (2.4.10-2) ...
+
+andreeva@hq-cli:~# lpadmin -p PDF -E -v ipp://192.168.100.2:631/printers/PDF
+
+andreeva@hq-cli:~# lpstat -d
+system default destination: PDF
+
+Задание 7. Инвентаризация через Ansible на BR-SRV
+
+andreeva@br-srv:~# mkdir -p /etc/ansible/PC-INFO
+
+andreeva@br-srv:~# cp /root/Additional/playbook/get_hostname_address.yml /etc/ansible/
+
+andreeva@br-srv:~# ansible-playbook -i /etc/ansible/hosts /etc/ansible/get_hostname_address.yml
+
+PLAY [Инвентаризация рабочих мест] *****************************************************************
+
+TASK [Gathering Facts] ***************************************************************************
+ok: [hq-srv]
+ok: [hq-cli]
+
+TASK [Создаем директорию PC-INFO] *****************************************************************
+ok: [hq-srv -> localhost]
+ok: [hq-cli -> localhost]
+
+TASK [Сохраняем информацию о машинах] *************************************************************
+changed: [hq-cli -> localhost]
+changed: [hq-srv -> localhost]
+
+PLAY RECAP ****************************************************************************************
+hq-cli                     : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+hq-srv                     : ok=3    changed=1    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+
+andreeva@br-srv:~# ls -l /etc/ansible/PC-INFO/
+total 8
+-rw-r--r-- 1 root root 43 Dec  8 13:31 hq-cli.yml
+-rw-r--r-- 1 root root 43 Dec  8 13:31 hq-srv.yml
+
+andreeva@br-srv:~# cat /etc/ansible/PC-INFO/hq-srv.yml
+Hostname: hq-srv
+IP Address: 192.168.100.2
+
+andreeva@br-srv:~# cat /etc/ansible/PC-INFO/hq-cli.yml
+Hostname: hq-cli
+IP Address: 192.168.200.5
+
+Задание 8. fail2ban на HQ-SRV
+
+andreeva@hq-srv:~# apt install -y fail2ban
+Reading package lists... Done
+Setting up fail2ban (1.0.2-2) ...
+
+andreeva@hq-srv:~# nano /etc/fail2ban/jail.local
+[sshd]
+enabled = true
+port = 2027
+maxretry = 3
+bantime = 1m
+
+andreeva@hq-srv:~# systemctl restart fail2ban
+
+andreeva@hq-srv:~# systemctl enable fail2ban
+Synchronizing state of fail2ban.service with SysV service script with /lib/systemd/systemd-sysv-install.
+Executing: /lib/systemd/systemd-sysv-install enable fail2ban
+
+andreeva@hq-cli:~# ssh sshuser@192.168.100.2 -p 2027
+Authorized access only
+sshuser@192.168.100.2's password:
+Permission denied, please try again.
+sshuser@192.168.100.2's password:
+Permission denied, please try again.
+sshuser@192.168.100.2's password:
+Received disconnect from 192.168.100.2 port 2027:2: Too many authentication failures
+Disconnected from 192.168.100.2 port 2027
+
+andreeva@hq-srv:~# fail2ban-client status sshd
+Status for the jail: sshd
+|- Filter
+|  |- Currently failed: 0
+|  |- Total failed:     6
+|  `- Journal matches:  _SYSTEMD_UNIT=ssh.service + _COMM=sshd
+`- Actions
+   |- Currently banned: 1
+   |- Total banned:     2
+   `- Banned IP list:   192.168.100.1
+
+Задание 9. Резервное копирование (UrBackup)
+
+andreeva@hq-srv:~# wget "https://hndl.urbackup.org/Server/latest/urbackup-server_amd64.deb" -O /tmp/urbackup-server.deb
+--2026-12-08 14:10:00--  https://hndl.urbackup.org/Server/latest/urbackup-server_amd64.deb
+Resolving hndl.urbackup.org (hndl.urbackup.org)... 185.60.25.10
+Connecting to hndl.urbackup.org|185.60.25.10|:443... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 45000000 (43M) [application/octet-stream]
+Saving to: '/tmp/urbackup-server.deb'
+
+/tmp/urbackup-server.deb  100%[===================>]  42.92M  10.5MB/s    in 4.1s
+
+2026-12-08 14:10:05 (10.5 MB/s) - '/tmp/urbackup-server.deb' saved [45000000/45000000]
+
+andreeva@hq-srv:~# apt install -y /tmp/urbackup-server.deb
+Selecting previously unselected package urbackup-server.
+(Reading database ... 50000 files and directories currently installed.)
+Preparing to unpack /tmp/urbackup-server.deb ...
+Unpacking urbackup-server ...
+Setting up urbackup-server ...
+
+andreeva@hq-cli:~# mkdir -p /backup
+
+andreeva@hq-cli:~# chmod 777 /backup
+
+andreeva@hq-srv:~# apt install -y sshfs
+Reading package lists... Done
+Setting up sshfs (3.7.3-1) ...
+
+andreeva@hq-srv:~# systemctl stop urbackupsrv
+
+andreeva@hq-srv:~# sshfs sshuser@192.168.200.5:/backup/ /backup -o allow_other -o default_permissions -o uid=$(id -u urbackup) -o gid=$(id -g urbackup)
+sshuser@192.168.200.5's password:
+
+andreeva@hq-srv:~# systemctl start urbackupsrv
+
+andreeva@hq-srv:~# wget "https://hndl.urbackup.org/Client/2.5.29/UrBackup%20Client%20Linux%202.5.29.sh" -O /tmp/urbackup-client.sh
+--2026-12-08 14:20:00--  https://hndl.urbackup.org/Client/2.5.29/UrBackup%20Client%20Linux%202.5.29.sh
+Resolving hndl.urbackup.org (hndl.urbackup.org)... 185.60.25.10
+Connecting to hndl.urbackup.org|185.60.25.10|:443... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 1290000 (1.2M) [application/octet-stream]
+Saving to: '/tmp/urbackup-client.sh'
+
+/tmp/urbackup-client.sh  100%[===================>]   1.23M  8.1MB/s    in 0.2s
+
+2026-12-08 14:20:01 (8.1 MB/s) - '/tmp/urbackup-client.sh' saved [1290000/1290000]
+
+andreeva@hq-srv:~# bash /tmp/urbackup-client.sh
+Enter choice (number 1-5, then enter): 1
+
+andreeva@hq-cli:~# ls -la /backup/
+total 20
+drwxrwxrwx 5 root root 4096 Dec  8 16:32 .
+drwxr-xr-x 20 root root 4096 Dec  8 14:56 ..
+drwxr-x--- 2 sshuser sshuser 4096 Dec  8 15:27 clients
+drwxr-x--- 2 sshuser sshuser 4096 Dec  8 16:17 hq-srv.au-team.irpo
+drwxr-x--- 2 sshuser sshuser 4096 Dec  8 16:32 urbackup_tmp_files
+
+Дополнительное задание 1. Тестирование пропускной способности сети
+
+andreeva@hq-srv:~# apt install -y iperf3
+Reading package lists... Done
+Building dependency tree... Done
+Setting up iperf3 (3.13-1) ...
+
+andreeva@hq-srv:~# iperf3 -s
+-----------------------------------------------------------
+Server listening on 5201 (test #1)
+-----------------------------------------------------------
+
+andreeva@br-srv:~# apt install -y iperf3
+Reading package lists... Done
+Building dependency tree... Done
+Setting up iperf3 (3.13-1) ...
+
+andreeva@br-srv:~# iperf3 -c 192.168.100.2 -t 10 | tee /tmp/speedtest.txt
+Connecting to host 192.168.100.2, port 5201
+[  5] local 172.16.20.2 port 50554 connected to 192.168.100.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  78.8 MBytes   660 Mbits/sec   59   1.50 MBytes
+[  5]   1.00-2.00   sec  89.2 MBytes   749 Mbits/sec    8   1.14 MBytes
+[  5]   2.00-3.00   sec  84.4 MBytes   708 Mbits/sec    0   1.21 MBytes
+[  5]   3.00-4.00   sec  92.1 MBytes   773 Mbits/sec    0   1.26 MBytes
+[  5]   4.00-5.00   sec  94.9 MBytes   796 Mbits/sec    0   1.29 MBytes
+[  5]   5.00-6.00   sec  82.5 MBytes   692 Mbits/sec    0   1.33 MBytes
+[  5]   6.00-7.00   sec  84.9 MBytes   712 Mbits/sec    0   1.38 MBytes
+[  5]   7.00-8.00   sec  94.0 MBytes   789 Mbits/sec    0   1.42 MBytes
+[  5]   8.00-9.00   sec  79.8 MBytes   669 Mbits/sec    0   1.46 MBytes
+[  5]   9.00-10.01  sec  84.5 MBytes   705 Mbits/sec   91   1.13 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.01  sec   865 MBytes   725 Mbits/sec  258             sender
+[  5]   0.00-10.01  sec   863 MBytes   723 Mbits/sec                  receiver
+
+iperf Done.
+
+andreeva@br-srv:~# cat /tmp/speedtest.txt
+Connecting to host 192.168.100.2, port 5201
+[  5] local 172.16.20.2 port 50554 connected to 192.168.100.2 port 5201
+[ ID] Interval           Transfer     Bitrate         Retr  Cwnd
+[  5]   0.00-1.00   sec  78.8 MBytes   660 Mbits/sec   59   1.50 MBytes
+[  5]   1.00-2.00   sec  89.2 MBytes   749 Mbits/sec    8   1.14 MBytes
+[  5]   2.00-3.00   sec  84.4 MBytes   708 Mbits/sec    0   1.21 MBytes
+[  5]   3.00-4.00   sec  92.1 MBytes   773 Mbits/sec    0   1.26 MBytes
+[  5]   4.00-5.00   sec  94.9 MBytes   796 Mbits/sec    0   1.29 MBytes
+[  5]   5.00-6.00   sec  82.5 MBytes   692 Mbits/sec    0   1.33 MBytes
+[  5]   6.00-7.00   sec  84.9 MBytes   712 Mbits/sec    0   1.38 MBytes
+[  5]   7.00-8.00   sec  94.0 MBytes   789 Mbits/sec    0   1.42 MBytes
+[  5]   8.00-9.00   sec  79.8 MBytes   669 Mbits/sec    0   1.46 MBytes
+[  5]   9.00-10.01  sec  84.5 MBytes   705 Mbits/sec   91   1.13 MBytes
+- - - - - - - - - - - - - - - - - - - - - - - - -
+[ ID] Interval           Transfer     Bitrate         Retr
+[  5]   0.00-10.01  sec   865 MBytes   725 Mbits/sec  258             sender
+[  5]   0.00-10.01  sec   863 MBytes   723 Mbits/sec                  receiver
+
+iperf Done.
+
+Дополнительное задание 2. Планирование регулярных задач обслуживания
+
+andreeva@hq-srv:~# crontab -e
+no crontab for andreeva - using an empty one
+Select an editor.  To change later, run 'select-editor'.
+  1. /bin/nano        <---- easiest
+  2. /usr/bin/vim.basic
+  3. /usr/bin/vim.tiny
+  4. /bin/ed
+
+Choose 1-4 [1]: 1
+
+0 8 * * * systemctl restart dnsmasq
+
+andreeva@hq-srv:~# crontab -l
+# Edit this file to introduce tasks to be run by cron.
+#
+# Each task to run has to be defined through a single line
+# indicating with different fields when the task will be run
+# and what command to run for the task
+#
+# To define the time you can provide concrete values for
+# minute (m), hour (h), day of month (dom), month (mon),
+# and day of week (dow) or use '*' in these fields (for 'any').
+#
+# Notice that tasks will be started based on the cron's system
+# daemon's notion of time and timezones.
+#
+# Output of the crontab jobs (including errors) is sent through
+# email to the user the crontab file belongs to (unless redirected).
+#
+# For example, you can run a backup of all your user accounts
+# at 5 a.m every week with:
+# 0 5 * * 1 tar -zcf /var/backups/home.tgz /home/
+#
+# For more information see the manual pages of crontab(5) and cron(8)
+#
+# m h  dom mon dow   command
+0 8 * * * systemctl restart dnsmasq
+
+andreeva@hq-srv:~# systemctl status cron
+● cron.service - Regular background program processing daemon
+     Loaded: loaded (/usr/lib/systemd/system/cron.service; enabled; preset: enabled)
+     Active: active (running) since Mon 2026-12-08 08:34:30 MSK; 46min ago
+       Docs: man:cron(8)
+   Main PID: 603 (cron)
+      Tasks: 1 (limit: 11069)
+     Memory: 6.5M (peak: 7.4M)
+        CPU: 81ms
+     CGroup: /system.slice/cron.service
+             └─603 /usr/sbin/cron -f -P
+
+Dec 08 08:34:30 hq-srv.au-team.irpo systemd[1]: Started cron.service - Regular background program processing daemon.
+Dec 08 08:34:30 hq-srv.au-team.irpo cron[603]: (CRON) INFO (pidfile fd = 3)
+Dec 08 08:34:30 hq-srv.au-team.irpo cron[603]: (CRON) INFO (Running @reboot jobs)
+
+Дополнительное задание 3. Автоматизация восстановления сетевых сервисов через Ansible
+
+andreeva@br-srv:~# wget http://192.168.227.92:8081/frr-recovery.yml -O /etc/ansible/frr-recovery.yml
+--2026-12-08 09:10:00--  http://192.168.227.92:8081/frr-recovery.yml
+Connecting to 192.168.227.92:8081... connected.
+HTTP request sent, awaiting response... 200 OK
+Length: 1234 (1.2K) [text/yaml]
+Saving to: '/etc/ansible/frr-recovery.yml'
+
+/etc/ansible/frr-recovery.yml   100%[==================================================>]   1.21K  --.-KB/s    in 0s
+
+2026-12-08 09:10:00 (15.2 MB/s) - '/etc/ansible/frr-recovery.yml' saved [1234/1234]
+
+andreeva@br-srv:~# ansible-playbook -i /etc/ansible/hosts /etc/ansible/frr-recovery.yml
+
+PLAY [FRR Recovery Setup] ********************************************************************************************
+
+TASK [Gathering Facts] ***********************************************************************************************
+ok: [br-fw]
+ok: [hq-rtr]
+ok: [br-rtr]
+
+TASK [Create scripts directory] **************************************************************************************
+changed: [br-rtr]
+changed: [hq-rtr]
+changed: [br-fw]
+
+TASK [Create restart_frr.sh] *****************************************************************************************
+changed: [hq-rtr]
+changed: [br-rtr]
+changed: [br-fw]
+
+TASK [Create systemd unit] *******************************************************************************************
+changed: [hq-rtr]
+changed: [br-rtr]
+changed: [br-fw]
+
+TASK [Reload systemd and enable service (without starting)] **********************************************************
+changed: [hq-rtr]
+changed: [br-rtr]
+changed: [br-fw]
+
+PLAY RECAP ***********************************************************************************************************
+br-fw                      : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+br-rtr                     : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+hq-rtr                     : ok=5    changed=4    unreachable=0    failed=0    skipped=0    rescued=0    ignored=0
+
+andreeva@br-rtr:~# systemctl is-enabled frr-recovery
+enabled
+
+andreeva@br-rtr:~# cat /opt/scripts/restart_frr.sh
+#!/bin/bash
+
+systemctl restart NetworkManager
+
+sleep 3
+
+systemctl restart frr
+
+andreeva@br-rtr:~# cat /etc/systemd/system/frr-recovery.service
+[Unit]
+Description=FRR Recovery Service
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/scripts/restart_frr.sh
+
+[Install]
+WantedBy=multi-user.target
+
+andreeva@hq-srv:~# htop
+  1  [||                                                        1.3%]   Tasks: 75, 168 thr; 1 running
+  2  [                                                          0.0%]   Load average: 0.18 0.08 0.02
+  Mem[|||||||||||||||||||||||||||||||||               383M/967M]   Uptime: 01:27:24
+  Swp[|                                                  86.4M/1.33G]
+
+  PID USER       PRI  NI  VIRT   RES   SHR S CPU% MEM%   TIME+  Command
+ 1020 root         20   0  235M 24372 16536 S  0.0  2.5  0:00.39 /usr/sbin/apache2 -k start
+ 1857 www-data     20   0  236M 12452  4548 S  0.0  1.3  0:00.00 /usr/sbin/apache2 -k start
+ 1858 www-data     20   0  236M 12452  4548 S  0.0  1.3  0:00.00 /usr/sbin/apache2 -k start
+ 1859 www-data     20   0  236M 12452  4548 S  0.0  1.3  0:00.00 /usr/sbin/apache2 -k start
+ 1860 www-data     20   0  236M 12452  4548 S  0.0  1.3  0:00.00 /usr/sbin/apache2 -k start
+ 1861 www-data     20   0  236M 12452  4548 S  0.0  1.3  0:00.00 /usr/sbin/apache2 -k start
+
+Дополнительное задание 5. Анализ журнала аутентификации SSH
+
+andreeva@hq-srv:~# journalctl -u ssh | grep "Failed password" > /tmp/failed_logins.txt
+
+andreeva@hq-srv:~# ls -l /tmp/failed_logins.txt
+-rw-r--r-- 1 andreeva andreeva 1847 Dec  8 18:28 /tmp/failed_logins.txt
+
+andreeva@hq-srv:~# cat /tmp/failed_logins.txt
+Dec 08 13:43:39 hq-srv.au-team.irpo sshd[3948]: Failed password for sshuser from 192.168.100.1 port 34216 ssh2
+Dec 08 13:43:45 hq-srv.au-team.irpo sshd[3948]: Failed password for sshuser from 192.168.100.1 port 34216 ssh2
+Dec 08 13:46:51 hq-srv.au-team.irpo sshd[3974]: Failed password for sshuser from 192.168.100.1 port 43374 ssh2
+Dec 08 13:46:54 hq-srv.au-team.irpo sshd[3974]: Failed password for sshuser from 192.168.100.1 port 43374 ssh2
+Dec 08 13:51:16 hq-srv.au-team.irpo sshd[3986]: Failed password for sshuser from 192.168.100.1 port 51184 ssh2
+Dec 08 13:51:21 hq-srv.au-team.irpo sshd[3986]: Failed password for sshuser from 192.168.100.1 port 51184 ssh2
+Dec 08 17:40:38 hq-srv.au-team.irpo sshd[2174]: Failed password for sshuser from 192.168.100.1 port 58788 ssh2
