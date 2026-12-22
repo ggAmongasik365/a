@@ -1,1 +1,55 @@
+hostnamectl set-hostname hq-cli.au-team.irpo; exec bash
+
+ssh sshuser@192.168.100.2 -p 2027
+
+nano /etc/network/interfaces
+
+apt install -y isc-dhcp-client
+
+nano /etc/dhcp/dhclient.conf
+send dhcp-client-identifier "hq-cli";
+
+systemctl restart networking
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install -y realmd libpam-sss adcli packagekit krb5-user samba-common
+
+pam-auth-update --enable mkhomedir
+
+realm permit --all
+
+nano /etc/sudoers.d/hq-users
+%hq@au-team.irpo         ALL=(ALL)         /usr/bin/cat,/usr/bin/grep,/usr/bin/id
+
+su - hquser1@au-team.irpo
+
+sudo id
+
+apt install -y chrony
+
+nano /etc/chrony/chrony.conf
+server 172.16.1.1 iburst
+
+systemctl restart chronyd
+
+chronyc sources
+
+apt install openssh-server
+
+su - egoff@au-team.irpo
+
+apt install -y cups-client
+
+lpadmin -p PDF -E -v ipp://192.168.100.2:631/printers/PDF
+
+lpadmin -d PDF
+
+lpstat -d
+
+ssh sshuser@192.168.100.2 -p 2027
+
+mkdir -p /backup
+
+chmod 777 /backup
 
