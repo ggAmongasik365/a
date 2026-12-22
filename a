@@ -1,3 +1,16 @@
+[all]
+hq-rtr  ansible_host=192.168.100.1      ansible_user=net_admin  ansible_password=P@ssw0rd
+hq-srv  ansible_host=192.168.100.2      ansible_user=sshuser    ansible_password=P@ssw0rd
+hq-cli  ansible_host=192.168.200.5      ansible_user=sshuser    ansible_password=P@ssw0rd
+br-rtr  ansible_host=172.16.10.1        ansible_user=net_admin  ansible_password=P@ssw0rd
+br-fw   ansible_host=172.16.10.2        ansible_user=sshuser    ansible_password=P@ssw0rd
+#Для HQ-SRV укажите порт ansible_port=2027
+
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3.13
+#Это убирает предупреждение
+ansible_become_password=P@ssw0rd
+
 Вижу две проблемы на скриншоте:
 
 1. **Таблица `users` не существует** — миграции не прошли, потому что LibreNMS лез в БД без пароля.
