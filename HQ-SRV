@@ -1,1 +1,196 @@
+hostnamectl set-hostname hq-srv.au-team.irpo; exec bash
+
+adduser --uid 2027 sshuser
+
+usermod -aG sudo sshuser
+
+visudo
+sshuser ALL=(ALL:ALL)   NOPASSWD:ALL
+
+ssh netadmin@192.168.99.1
+
+apt update && apt install -y openssh-server
+
+nano /etc/ssh/sshd_config
+Include /etc/ssh/sshd_config.d/*.conf
+Port 2027
+AllowUsers sshuser
+MaxAuthTries 2
+Banner /etc/ssh_banner
+**************************
+*                        *
+* Authorized access only *
+*                        *
+**************************
+
+systemctl restart ssh
+
+apt install -y dnsmasq
+
+nano /etc/dnsmasq.conf
+interface=ens3
+domain=au-team.irpo
+server=8.8.8.8
+listen-address=192.168.100.2
+no-resolv
+no-hosts
+server=/au-team.irpo/172.16.20.2
+address=/hq-rtr.au-team.irpo/192.168.100.1
+address=/hq-srv.au-team.irpo/192.168.100.2
+address=/hq-cli.au-team.irpo/192.168.200.5
+address=/br-rtr.au-team.irpo/172.16.10.1
+address=/br-fw.au-team.irpo/172.16.20.1
+address=/br-srv.au-team.irpo/172.16.20.2
+address=/docker.au-team.irpo/172.16.2.1
+address=/web.au-team.irpo/172.16.1.1
+ptr-record=2.100.168.192.in-addr.arpa,hq-srv.au-team.irpo
+ptr-record=2.20.16.172.in-addr.arpa,br-srv.au-team.irpo
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install -y chrony
+
+nano /etc/chrony/chrony.conf
+server 172.16.1.1 iburst
+
+systemctl restart chronyd
+
+chronyc sources
+
+apt install -y apache2 mariadb-server mariadb-client php8.4 php8.4-mysqli
+
+wget http://192.168.227.92:8081/Additional.iso
+
+cp /root/Additional/web/dump.sql /tmp
+
+mysql -u root
+CREATE DATABASE webdb;
+CREATE USER 'web'@'localhost' IDENTIFIED BY 'P@ssw0rd';
+GRANT ALL PRIVILEGES ON webdb.* TO 'web'@'localhost';
+FLUSH PRIVILEGES;
+EXIT;
+
+mysql -u root webdb < /tmp/dump.sql
+
+mkdir -p /var/www/html
+
+cp /root/Additional/web/index.php /var/www/html
+
+cp /root/Additional/web/logo.png /var/www/html
+
+chown -R www-data:www-data /var/www/html
+
+chmod -R 755 /var/www/html
+
+rm -f /var/www/html/index.html
+
+nano /var/www/html/index.php
+<?php
+$servername = "localhost";
+$username = "web";
+$password = "P@sswOrd";
+$dbname = "webdb";
+
+mkdir -p /root/ca
+cd /root/ca
+
+openssl req -x509 -newkey rsa:2048 -keyout ca.key -out ca.crt -days 30 -nodes -subj "/CN=au-team.irpo"
+
+openssl req -newkey rsa:2048 -keyout web.key -out web.csr -nodes -subj "/CN=au-team.irpo" -addext "subjectAltName=DNS:web.au-team.irpo"
+
+openssl x509 -req -in web.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out web.crt -days 30 -sha256 -copy_extensions copy
+
+openssl req -newkey rsa:2048 -keyout docker.key -out docker.csr -nodes -subj "/CN=au-team.irpo" -addext "subjectAltName=DNS:docker.au-team.irpo"
+
+openssl x509 -req -in docker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out docker.crt -days 30 -sha256 -copy_extensions copy
+
+scp /root/ca/*.crt /root/ca/*.key root@172.16.1.1:/etc/nginx/ssl/
+
+scp /root/ca/ca.crt sshuser@192.168.200.5:/tmp/
+
+apt install -y atop
+
+sed -i 's/^LOGINTERVAL=.*/LOGINTERVAL=420/' /etc/default/atop
+
+systemctl restart atop
+
+systemctl enable atop
+
+grep LOGINTERVAL /etc/default/atop
+
+apt install -y cups printer-driver-cups-pdf
+
+nano /etc/cups/cupsd.conf
+MaxLogSize 0
+ErrorPolicy retry-job
+Listen localhost
+Listen 0.0.0.0:631
+Listen /run/cups/cups.sock
+Browsing Yes
+BrowseLocalProtocols dnssd
+DefaultAuthType Basic
+WebInterface Yes
+IdleExitTimeout 60
+<Location />
+Order allow,deny
+Allow all
+</Location>
+
+systemctl restart cups
+
+systemctl enable cups
+
+lpstat -p -d
+
+nano /etc/fail2ban/jail.local
+[sshd]
+enabled = true
+port = 2027
+maxretry = 3
+bantime = 1m
+
+systemctl restart fail2ban
+
+systemctl enable fail2ban
+
+fail2ban-client status sshd
+
+wget https://hndl.urbackup.org/Server/latest/urbackup-server_amd64.deb -O /tmp/urbackup-server.deb
+
+apt install -y /tmp/urbackup-server.deb
+
+apt install -y sshfs
+
+systemctl stop urbackupsrv
+
+sshfs -o allow_other,default_permissions,uid=$(id -u urbackup),gid=$(id -g urbackup) sshuser@192.168.200.5:/backup /backup
+
+systemctl start urbackupsrv
+
+wget "https://hndl.urbackup.org/Client/2.5.29/UrBackup%20Client%20Linux%202.5.29.sh" -O /tmp/urbackup-client.sh
+
+bash /tmp/urbackup-client.sh
+
+ls -la /backup/
+
+apt install -y iperf3
+
+iperf3 -s
+
+crontab -e
+38 * * * * systemctl restart dnsmasq
+
+crontab -l
+
+systemctl status cron
+
+apt install -y htop
+
+htop
+
+journalctl -u ssh | grep "Failed password" > /tmp/failed_logins.txt
+
+ls -l /tmp/failed_logins.txt
+
+cat /tmp/failed_logins.txt
 
