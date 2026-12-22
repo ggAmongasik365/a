@@ -1,1 +1,45 @@
+hostnamectl set-hostname br-fw.au-team.irpo; exec bash
+apt install -y frr
+
+nano /etc/frr/daemons
+
+systemctl enable --now frr
+
+systemctl restart frr
+
+vtysh
+
+conf t
+
+int ens3
+
+ip ospf message-digest-key 1 md5 P@sswOrd
+
+exit
+
+router ospf
+
+router-id 3.3.3.3
+
+area 0 authentication message-digest
+
+network 172.16.10.0/30 area 0
+
+network 172.16.20.0/28 area 0
+
+exit
+
+exit
+
+wr
+
+exit
+
+vtysh -c "show ip ospf neighbor"
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install openssh-server
+
+adduser --uid 2027 sshuser
 
