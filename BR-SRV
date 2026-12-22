@@ -1,1 +1,145 @@
+hostnamectl set-hostname br-srv.au-team.irpo; exec bash
+
+adduser --uid 2027 sshuser
+
+usermod -aG sudo sshuser
+
+visudo
+sshuser ALL=(ALL:ALL)   NOPASSWD:ALL
+
+ssh netadmin@192.168.99.1
+
+apt update && apt install -y openssh-server
+
+nano /etc/ssh/sshd_config
+Include /etc/ssh/sshd_config.d/*.conf
+Port 2027
+AllowUsers sshuser
+MaxAuthTries 2
+Banner /etc/ssh_banner
+**************************
+*                        *
+* Authorized access only *
+*                        *
+**************************
+
+systemctl restart ssh
+
+timedatectl set-timezone Asia/Krasnoyarsk
+
+apt install -y krb5-user net-tools samba-ad-provision
+
+mv /etc/samba/smb.conf /etc/samba/smb.conf.bak
+
+systemctl stop smbd nmbd winbind
+
+systemctl stop samba-ad-dc
+
+samba-tool domain provision --use-rfc2307 --interactive
+
+samba-tool domain passwordsettings set --min-pwd-length=8
+
+systemctl start smbd nmbd winbind
+
+systemctl start samba-ad-dc
+
+cp /var/lib/samba/private/krb5.conf /etc/krb5.conf
+
+samba-tool group add hg
+
+samba-tool user create hquser1 Passw0rd
+
+samba-tool user create hquser2 P@ssw0rd
+
+samba-tool user create hquser3 P@ssw0rd
+
+samba-tool user create hquser4 P@ssw0rd
+
+samba-tool user create hquser5 Passw0rd
+
+samba-tool group addmembers hg hquser1
+
+samba-tool group addmembers hg hquser2
+
+samba-tool group addmembers hg hquser3
+
+samba-tool group addmembers hg hquser4
+
+samba-tool group addmembers hg hquser5
+
+apt install -y chrony
+
+nano /etc/chrony/chrony.conf
+server 172.16.2.1 iburst
+
+systemctl restart chronyd
+
+chronyc sources
+
+mkdir -p /etc/ansible
+
+nano /etc/ansible/ansible.cfg
+[defaults]
+host_key_checking=False
+
+nano /etc/ansible/hosts
+[all]
+hq-rtr  ansible_host=192.168.100.1      ansible_user=netadmin   ansible_password=P@ssw0rd
+hq-srv  ansible_host=192.168.100.2      ansible_user=sshuser    ansible_password=P@ssw0rd   ansible_port=2027
+hq-cli  ansible_host=192.168.200.5      ansible_user=sshuser    ansible_password=P@ssw0rd
+br-rtr  ansible_host=172.16.10.1        ansible_user=netadmin   ansible_password=P@ssw0rd
+br-fw   ansible_host=172.16.10.2        ansible_user=sshuser    ansible_password=P@ssw0rd
+[all:vars]
+ansible_python_interpreter=/usr/bin/python3.13
+ansible_become_password=P@ssw0rd
+
+ansible all -i /etc/ansible/hosts -m ping
+
+apt install -y docker.io docker-compose
+
+wget http://192.168.227.92:8081/Additional.iso
+
+docker image load -i /root/Additional/docker/site_latest.tar
+
+docker image load -i /root/Additional/docker/mariadb_latest.tar
+
+docker images
+
+mkdir /root/testapp
+
+cd /root/testapp
+
+cp /root/Additional/compose.yaml /root/testapp
+
+docker compose up -d
+
+docker ps
+
+cd /root/Additional
+
+bash import.sh
+
+samba-tool user list
+
+mkdir -p /etc/ansible/PC-INFO
+
+cp /root/Additional/playbook/get_hostname_address.yml /etc/ansible/
+
+ansible-playbook -i /etc/ansible/hosts /etc/ansible/get_hostname_address.yml
+
+ls -l /etc/ansible/PC-INFO/
+
+cat /etc/ansible/PC-INFO/hq-srv.yml
+
+cat /etc/ansible/PC-INFO/hq-cli.yml
+
+apt install -y iperf3
+
+iperf3 -c 192.168.100.2 -t 10 | tee /tmp/speedtest.txt
+
+cat /tmp/speedtest.txt
+
+wget http://192.168.227.92:8081/frr_recovery.yml -O /etc/ansible/frr_recovery.yml
+
+ansible-playbook -i /etc/ansible/hosts /etc/ansible/frr_recovery.yml
 
