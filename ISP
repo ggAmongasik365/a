@@ -1,1 +1,106 @@
+hostnamectl set-hostname isp.au-team.irpo; exec bash
+
+nano /etc/network/interfaces
+auto ens3
+iface ens3 inet dhcp
+auto ens4
+iface ens4 inet static
+address 172.16.1.1/28
+auto ens5
+iface ens5 inet static
+address 172.16.2.1/28
+post-up nft -f /etc/nftables.conf
+
+nano /etc/sysctl.d/sysctl.conf
+net.ipv4.ip_forward=1
+
+sysctl --system
+
+nano /etc/nftables.conf
+table ip nat {
+    chain postrouting {
+        type nat hook postrouting priority 100; policy accept;
+        meta l4proto { gre, ipip, ospf } counter return
+        masquerade
+    }
+}
+
+systemctl restart networking
+
+apt install -y chrony
+
+nano /etc/chrony/chrony.conf
+server ntp.vniiftri.ru iburst
+local stratum 5
+allow 0.0.0.0/0
+
+systemctl restart chronyd
+
+chronyc sources
+
+ssh sshuser@172.16.1.2 -p 2027
+
+ssh sshuser@172.16.2.2 -p 2027
+
+apt install -y nginx
+
+nano /etc/nginx/sites-available/proxy
+server {
+    listen 80;
+    server_name web.au-team.irpo;
+    location / {
+        proxy_pass http://172.16.1.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+server {
+    listen 80;
+    server_name docker.au-team.irpo;
+    location / {
+        proxy_pass http://172.16.2.2:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+}
+
+ln -s /etc/nginx/sites-available/proxy /etc/nginx/sites-enabled/
+
+systemctl restart nginx
+
+apt install -y apache2-utils
+
+nano /etc/nginx/sites-enabled/proxy
+auth_basic "Restricted Access";
+auth_basic_user_file /etc/nginx/.htpasswd;
+
+htpasswd -bc /etc/nginx/.htpasswd WEB P@sswOrd
+
+systemctl restart nginx
+
+apt install -y openssh-server
+
+mkdir -p /etc/nginx/ssl
+
+nano /etc/ssh/sshd_config
+PermitRootLogin yes
+
+nano /etc/nginx/sites-enabled/proxy
+
+    listen 443 ssl;
+    
+    ssl_certificate /etc/nginx/ssl/web.crt;
+    ssl_certificate_key /etc/nginx/ssl/web.key;
+    
+    listen 443 ssl;
+    
+    ssl_certificate /etc/nginx/ssl/docker.crt;
+    ssl_certificate_key /etc/nginx/ssl/docker.key;
+    
+        proxy_set_header Accept-Encoding "";
+        sub_filter 'http://docker.au-team.irpo' 'https://docker.au-team.irpo';
+        sub_filter_once off;
+
+
+nginx -t
 
