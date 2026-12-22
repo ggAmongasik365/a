@@ -1,1 +1,77 @@
+hostnamectl set-hostname br-rtr.au-team.irpo; exec bash
+
+adduser netadmin
+
+usermod -aG sudo netadmin
+
+visudo
+netadmin        ALL=(ALL:ALL)   NOPASSWD:ALL
+
+post-up ip link set gre0 up
+
+nmcli connection modify gre ip-tunnel.ttl 64
+
+systemctl restart networking
+
+apt install -y frr
+
+nano /etc/frr/daemons
+
+systemctl enable --now frr
+
+systemctl restart frr
+
+vtysh
+
+conf t
+
+int gre0
+
+ip ospf message-digest-key 1 md5 Passw0rd
+
+exit
+
+int ens4
+
+ip ospf message-digest-key 1 md5 P@ssw0rd
+
+exit
+
+router ospf
+
+router-id 2.2.2.2
+
+area 0 authentication message-digest
+
+network 10.10.10.0/30 area 0
+
+network 172.16.10.0/30 area 0
+
+exit
+
+exit
+
+wr
+
+exit
+
+vtysh -c "show ip ospf neighbor"
+
+nano /etc/chrony/chrony.conf
+server 172.16.2.1 iburst
+
+systemctl restart chronyd
+
+chronyc sources
+
+apt install openssh-server
+
+nano /etc/nftables.conf
+chain prerouting {
+    type nat hook prerouting priority 0; policy accept;
+    iifname "ens3" tcp dport 8080 dnat to 172.16.20.2:8080
+    iifname "ens3" tcp dport 2027 dnat to 172.16.20.2:2027
+}
+
+systemctl restart nftables
 
